@@ -3,16 +3,25 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 
+const User = require('./models/User');
+const authRoutes = require('./routes/auth');
+
 const app = express();
 
+// Read JSON request bodies
 app.use(express.json());
 
+// Registration and, later, login routes
+app.use('/api/auth', authRoutes);
+
+// API root
 app.get('/', (req, res) => {
     res.json({
         message: 'Data Access Control API is running'
     });
 });
 
+// Check backend and database connection
 app.get('/api/health', (req, res) => {
     const connected = mongoose.connection.readyState === 1;
 
@@ -24,6 +33,7 @@ app.get('/api/health', (req, res) => {
 
 const PORT = process.env.PORT || 5000;
 
+// Connect to MongoDB before accepting requests
 async function startServer() {
     try {
         if (!process.env.MONGODB_URI) {
@@ -31,6 +41,9 @@ async function startServer() {
         }
 
         await mongoose.connect(process.env.MONGODB_URI);
+
+        // Wait for indexes, including the unique email index
+        await User.init();
 
         console.log('MongoDB Atlas connected');
 
