@@ -2,18 +2,24 @@ require('dotenv').config();
 
 const express = require('express');
 const mongoose = require('mongoose');
-const datasetRoutes = require('./routes/datasets');
+
 const User = require('./models/User');
+const DatasetAccess = require('./models/DatasetAccess');
+
 const authRoutes = require('./routes/auth');
+const datasetRoutes = require('./routes/datasets');
+const accessRoutes = require('./routes/access');
 
 const app = express();
 
 // Read JSON request bodies
 app.use(express.json());
 
-// Registration and, later, login routes
+// Application routes
 app.use('/api/auth', authRoutes);
 app.use('/api/datasets', datasetRoutes);
+app.use('/api/access', accessRoutes);
+
 // API root
 app.get('/', (req, res) => {
     res.json({
@@ -42,8 +48,9 @@ async function startServer() {
 
         await mongoose.connect(process.env.MONGODB_URI);
 
-        // Wait for indexes, including the unique email index
+        // Wait for unique email and access-assignment indexes
         await User.init();
+        await DatasetAccess.init();
 
         console.log('MongoDB Atlas connected');
 
