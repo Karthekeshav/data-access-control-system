@@ -90,5 +90,37 @@ router.get('/', async (req, res) => {
         });
     }
 });
+// Revoke a user's access to a dataset
+router.delete('/:datasetId/:userId', async (req, res) => {
+    const { datasetId, userId } = req.params;
 
+    if (!validId(datasetId) || !validId(userId)) {
+        return res.status(400).json({
+            message: 'Provide valid dataset and user IDs'
+        });
+    }
+
+    try {
+        const assignment = await DatasetAccess.findOneAndDelete({
+            datasetId,
+            userId
+        });
+
+        if (!assignment) {
+            return res.status(404).json({
+                message: 'Access assignment not found'
+            });
+        }
+
+        return res.status(200).json({
+            message: 'Dataset access revoked'
+        });
+    } catch (error) {
+        console.error('Access revocation failed:', error.name);
+
+        return res.status(500).json({
+            message: 'Could not revoke dataset access'
+        });
+    }
+});
 module.exports = router;
