@@ -2,7 +2,7 @@ require('dotenv').config();
 
 const express = require('express');
 const mongoose = require('mongoose');
-
+const datasetRoutes = require('./routes/datasets');
 const User = require('./models/User');
 const authRoutes = require('./routes/auth');
 
@@ -13,7 +13,7 @@ app.use(express.json());
 
 // Registration and, later, login routes
 app.use('/api/auth', authRoutes);
-
+app.use('/api/datasets', datasetRoutes);
 // API root
 app.get('/', (req, res) => {
     res.json({
