@@ -1,24 +1,24 @@
 import { useState } from 'react';
 import './App.css';
 
-const API = import.meta.env.VITE_API_BASE_URL || '/api';
+const API = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
 
 async function api(path, { method = 'GET', token, body } = {}) {
   const headers = {};
 
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (body) headers['Content-Type'] = 'application/json';
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   const response = await fetch(`${API}${path}`, {
     method,
     headers,
-    body: body ? JSON.stringify(body) : undefined
+    body: body === undefined ? undefined : JSON.stringify(body)
   });
 
   const data = await response.json().catch(() => null);
 
   if (!data) {
-    throw new Error('Unexpected API response. Check that the backend is running.');
+    throw new Error('Unexpected response. Check that the backend is running.');
   }
 
   if (!response.ok) {
@@ -40,6 +40,8 @@ export default function App() {
 
   const [session, setSession] = useState(null);
   const [datasets, setDatasets] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [assignments, setAssignments] = useState([]);
   const [selected, setSelected] = useState(null);
 
   const [newDataset, setNewDataset] = useState({
@@ -47,9 +49,40 @@ export default function App() {
     description: ''
   });
 
+  const [choice, setChoice] = useState({
+    userId: '',
+    datasetId: ''
+  });
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+
+  const isAdmin = session?.user.role === 'ADMIN';
+
+  const alreadyAssigned = assignments.some(
+    assignment =>
+      assignment.userId?._id === choice.userId &&
+      assignment.datasetId?._id === choice.datasetId
+  );
+
+  function clearSession() {
+    setSession(null);
+    setDatasets([]);
+    setUsers([]);
+    setAssignments([]);
+    setSelected(null);
+    setNewDataset({ title: '', description: '' });
+    setChoice({ userId: '', datasetId: '' });
+    setForm({ name: '', email: '', password: '' });
+    setMode('login');
+  }
+
+  function logout() {
+    clearSession();
+    setError('');
+    setMessage('');
+  }
 
   async function run(action) {
     setBusy(true);
@@ -59,22 +92,43 @@ export default function App() {
     try {
       await action();
     } catch (err) {
-      setError(err.message);
-
       if (err.status === 401) {
-        setSession(null);
-        setDatasets([]);
-        setSelected(null);
+        clearSession();
       }
+
+      setError(err.message || 'Something went wrong.');
     } finally {
       setBusy(false);
     }
   }
 
-  async function loadDatasets(token) {
-    const data = await api('/datasets', { token });
-    setDatasets(data.datasets);
+  async function loadDashboard(account) {
+    const admin = account.user.role === 'ADMIN';
+
+    const [datasetData, userData, accessData] = await Promise.all([
+      api('/datasets', { token: account.token }),
+      admin
+        ? api('/users', { token: account.token })
+        : Promise.resolve({ users: [] }),
+      admin
+        ? api('/access', { token: account.token })
+        : Promise.resolve({ assignments: [] })
+    ]);
+
+    setDatasets(datasetData.datasets);
+    setUsers(userData.users);
+    setAssignments(accessData.assignments);
     setSelected(null);
+  }
+
+  async function loadAccess() {
+    const [userData, accessData] = await Promise.all([
+      api('/users', { token: session.token }),
+      api('/access', { token: session.token })
+    ]);
+
+    setUsers(userData.users);
+    setAssignments(accessData.assignments);
   }
 
   function submitAccount(event) {
@@ -101,7 +155,7 @@ export default function App() {
         }
       });
 
-      await loadDatasets(result.token);
+      await loadDashboard(result);
       setSession(result);
       setForm({ name: '', email: '', password: '' });
     });
@@ -118,7 +172,7 @@ export default function App() {
       });
 
       setNewDataset({ title: '', description: '' });
-      await loadDatasets(session.token);
+      await loadDashboard(session);
       setMessage('Dataset created.');
     });
   }
@@ -135,14 +189,35 @@ export default function App() {
     });
   }
 
-  function logout() {
-    setSession(null);
-    setDatasets([]);
-    setSelected(null);
-    setNewDataset({ title: '', description: '' });
-    setError('');
-    setMessage('');
-    setMode('login');
+  function grantAccess(event) {
+    event.preventDefault();
+
+    run(async () => {
+      const result = await api('/access', {
+        method: 'POST',
+        token: session.token,
+        body: choice
+      });
+
+      await loadAccess();
+      setChoice({ userId: '', datasetId: '' });
+      setMessage(result.message);
+    });
+  }
+
+  function revokeAccess(assignment) {
+    run(async () => {
+      const datasetId = assignment.datasetId._id;
+      const userId = assignment.userId._id;
+
+      const result = await api(`/access/${datasetId}/${userId}`, {
+        method: 'DELETE',
+        token: session.token
+      });
+
+      await loadAccess();
+      setMessage(result.message);
+    });
   }
 
   return (
@@ -151,23 +226,37 @@ export default function App() {
         <div>
           <p className="eyebrow">DATA ACCESS CONTROL</p>
           <h1>
-            {session
-              ? session.user.role === 'ADMIN'
+            {!session
+              ? 'Your dataset workspace'
+              : isAdmin
                 ? 'Admin dashboard'
-                : 'My datasets'
-              : 'Your dataset workspace'}
+                : 'My datasets'}
           </h1>
         </div>
 
         {session && (
-          <button className="secondary" onClick={logout} disabled={busy}>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={logout}
+          >
             Sign out
           </button>
         )}
       </header>
 
-      {error && <p className="notice error" role="alert">{error}</p>}
-      {message && <p className="notice success" role="status">{message}</p>}
+      {error && (
+        <p className="notice error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {message && (
+        <p className="notice success" role="status">
+          {message}
+        </p>
+      )}
 
       {!session ? (
         <section className="panel">
@@ -181,6 +270,7 @@ export default function App() {
                   required
                   maxLength={100}
                   autoComplete="name"
+                  disabled={busy}
                   value={form.name}
                   onChange={event =>
                     setForm({ ...form, name: event.target.value })
@@ -196,6 +286,7 @@ export default function App() {
                 type="email"
                 maxLength={254}
                 autoComplete="username"
+                disabled={busy}
                 value={form.email}
                 onChange={event =>
                   setForm({ ...form, email: event.target.value })
@@ -212,6 +303,7 @@ export default function App() {
                 autoComplete={
                   mode === 'register' ? 'new-password' : 'current-password'
                 }
+                disabled={busy}
                 value={form.password}
                 onChange={event =>
                   setForm({ ...form, password: event.target.value })
@@ -220,11 +312,16 @@ export default function App() {
             </label>
 
             <button type="submit" disabled={busy}>
-              {busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Register'}
+              {busy
+                ? 'Please wait…'
+                : mode === 'login'
+                  ? 'Sign in'
+                  : 'Register'}
             </button>
           </form>
 
           <button
+            type="button"
             className="link-button"
             disabled={busy}
             onClick={() => {
@@ -246,7 +343,7 @@ export default function App() {
             <span className="badge">{session.user.role}</span>
           </p>
 
-          {session.user.role === 'ADMIN' && (
+          {isAdmin && (
             <section className="panel">
               <h2>Create dataset</h2>
 
@@ -256,6 +353,7 @@ export default function App() {
                   <input
                     required
                     maxLength={120}
+                    disabled={busy}
                     value={newDataset.title}
                     onChange={event =>
                       setNewDataset({
@@ -271,6 +369,7 @@ export default function App() {
                   <textarea
                     rows={3}
                     maxLength={5000}
+                    disabled={busy}
                     value={newDataset.description}
                     onChange={event =>
                       setNewDataset({
@@ -290,18 +389,13 @@ export default function App() {
 
           <section className="panel">
             <div className="section-header">
-              <h2>
-                {session.user.role === 'ADMIN'
-                  ? 'All datasets'
-                  : 'Assigned datasets'}
-              </h2>
+              <h2>{isAdmin ? 'All datasets' : 'Assigned datasets'}</h2>
 
               <button
+                type="button"
                 className="secondary"
                 disabled={busy}
-                onClick={() =>
-                  run(() => loadDatasets(session.token))
-                }
+                onClick={() => run(() => loadDashboard(session))}
               >
                 Refresh
               </button>
@@ -314,8 +408,11 @@ export default function App() {
                 {datasets.map(dataset => (
                   <article className="dataset-card" key={dataset._id}>
                     <h3>{dataset.title}</h3>
-                    <p>{dataset.description || 'No description provided.'}</p>
+                    <p>
+                      {dataset.description || 'No description provided.'}
+                    </p>
                     <button
+                      type="button"
                       disabled={busy}
                       onClick={() => openDataset(dataset._id)}
                     >
@@ -332,6 +429,7 @@ export default function App() {
               <div className="section-header">
                 <h2>{selected.title}</h2>
                 <button
+                  type="button"
                   className="secondary"
                   onClick={() => setSelected(null)}
                 >
@@ -342,10 +440,148 @@ export default function App() {
               <p className="description">
                 {selected.description || 'No description provided.'}
               </p>
-
               <p className="muted">
                 Created {new Date(selected.createdAt).toLocaleString()}
               </p>
+            </section>
+          )}
+
+          {isAdmin && (
+            <section className="panel">
+              <div className="section-header">
+                <h2>Manage access</h2>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => run(loadAccess)}
+                >
+                  Refresh access
+                </button>
+              </div>
+
+              <form className="access-form" onSubmit={grantAccess}>
+                <label>
+                  User
+                  <select
+                    required
+                    disabled={busy}
+                    value={choice.userId}
+                    onChange={event =>
+                      setChoice({
+                        ...choice,
+                        userId: event.target.value
+                      })
+                    }
+                  >
+                    <option value="">Choose a user</option>
+                    {users.map(user => (
+                      <option key={user._id} value={user._id}>
+                        {user.name} ({user.email})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  Dataset
+                  <select
+                    required
+                    disabled={busy}
+                    value={choice.datasetId}
+                    onChange={event =>
+                      setChoice({
+                        ...choice,
+                        datasetId: event.target.value
+                      })
+                    }
+                  >
+                    <option value="">Choose a dataset</option>
+                    {datasets.map(dataset => (
+                      <option key={dataset._id} value={dataset._id}>
+                        {dataset.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={
+                    busy ||
+                    !choice.userId ||
+                    !choice.datasetId ||
+                    alreadyAssigned
+                  }
+                >
+                  Grant access
+                </button>
+              </form>
+
+              {alreadyAssigned && (
+                <p className="muted">
+                  This user already has access to this dataset.
+                </p>
+              )}
+
+              <h3 className="assignments-heading">Current assignments</h3>
+
+              {assignments.length === 0 ? (
+                <p>No access assignments yet.</p>
+              ) : (
+                <div className="access-table-wrapper">
+                  <table className="access-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">User</th>
+                        <th scope="col">Dataset</th>
+                        <th scope="col">Granted by</th>
+                        <th scope="col">Action</th>
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {assignments.map(assignment => (
+                        <tr key={assignment._id}>
+                          <td>
+                            <strong>
+                              {assignment.userId?.name || 'Unavailable user'}
+                            </strong>
+                            <div className="muted">
+                              {assignment.userId?.email}
+                            </div>
+                          </td>
+
+                          <td>
+                            {assignment.datasetId?.title ||
+                              'Unavailable dataset'}
+                          </td>
+
+                          <td>
+                            {assignment.grantedBy?.name ||
+                              'Unavailable account'}
+                          </td>
+
+                          <td>
+                            <button
+                              type="button"
+                              className="danger"
+                              disabled={
+                                busy ||
+                                !assignment.userId?._id ||
+                                !assignment.datasetId?._id
+                              }
+                              onClick={() => revokeAccess(assignment)}
+                            >
+                              Revoke
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </section>
           )}
         </>

@@ -9,25 +9,23 @@ const DatasetAccess = require('./models/DatasetAccess');
 const authRoutes = require('./routes/auth');
 const datasetRoutes = require('./routes/datasets');
 const accessRoutes = require('./routes/access');
+const userRoutes = require('./routes/users');
 
 const app = express();
 
-// Read JSON request bodies
 app.use(express.json());
 
-// Application routes
 app.use('/api/auth', authRoutes);
 app.use('/api/datasets', datasetRoutes);
 app.use('/api/access', accessRoutes);
+app.use('/api/users', userRoutes);
 
-// API root
 app.get('/', (req, res) => {
     res.json({
         message: 'Data Access Control API is running'
     });
 });
 
-// Check backend and database connection
 app.get('/api/health', (req, res) => {
     const connected = mongoose.connection.readyState === 1;
 
@@ -39,7 +37,6 @@ app.get('/api/health', (req, res) => {
 
 const PORT = process.env.PORT || 5000;
 
-// Connect to MongoDB before accepting requests
 async function startServer() {
     try {
         if (!process.env.MONGODB_URI) {
@@ -48,7 +45,6 @@ async function startServer() {
 
         await mongoose.connect(process.env.MONGODB_URI);
 
-        // Wait for unique email and access-assignment indexes
         await User.init();
         await DatasetAccess.init();
 
